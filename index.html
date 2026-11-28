@@ -55,6 +55,26 @@ td{padding:6px 0}td:last-child{text-align:right;font-weight:600}
 .stack>*{margin-bottom:10px}
 .warn{background:#422006;color:#fde68a;border-radius:10px;padding:10px;font-size:14px}
 .pct{display:grid;grid-template-columns:1fr 90px;gap:8px;align-items:center;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{background:var(--card2);border:1px solid #334155;border-radius:99px;padding:7px 10px;font-size:13px;font-weight:500;color:var(--txt)}
+.chip.sub{border-style:dashed}
+.chip.on{background:var(--acc);color:#052e16;border-color:var(--acc);font-weight:700}
+.form2{display:grid;grid-template-columns:1fr 1.6fr;gap:8px}
+.ico{font-size:20px;width:38px;height:38px;display:inline-flex;align-items:center;justify-content:center;background:var(--card2);border-radius:10px;margin-right:10px;flex-shrink:0}
+.lft{display:flex;align-items:center;min-width:0}
+.cat{padding:10px 0;border-bottom:1px solid #334155}.cat:last-child{border-bottom:0}
+.subrow{display:flex;justify-content:space-between;padding:4px 0 0 48px;font-size:14px;color:var(--mut)}
+.up{color:var(--red)}.down{color:var(--acc)}
+.pill.bad{background:#7f1d1d;color:#fecaca}
+textarea.note{background:transparent;color:var(--txt);border:0;width:100%;font:inherit;font-size:16px;resize:none;outline:none;min-height:60px;padding:0}
+.sheet{border-collapse:collapse;font-size:13px;white-space:nowrap}
+.sheet th,.sheet td{padding:7px 9px;text-align:right;border-bottom:1px solid #334155}
+.sheet th{color:var(--mut);font-weight:600}
+.sheet td:first-child,.sheet th:first-child{position:sticky;left:0;background:var(--card);text-align:left;font-weight:600;z-index:1}
+.sheet tr.tot td{font-weight:700;border-top:2px solid #475569}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mut);margin-top:8px}
+.scroll{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:8px}.scroll .chip{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -74,22 +94,66 @@ const DEFAULT = {
     p1:{securite:45,vacances:25,projet:15,invest:15},
     p2:{securite:0,vacances:40,projet:30,invest:30},
     investThreshold:100,
-    peaPct:70
+    peaPct:70,
+    limits:{}
   },
-  revenus:[], depenses:[], allocations:{}, closures:{}, movements:[], peaValue:null
+  revenus:[], depenses:[], allocations:{}, closures:{}, movements:[], peaValue:null, notes:[]
 };
+
+// Catégories de dépenses. "parent" = sous-catégorie (comptée aussi dans le parent). kw = mots qui la devinent.
+const CATS = [
+  {id:'courses',   name:'Courses',            icon:'🛒', kw:['course','carrefour','leclerc','lidl','auchan','intermarche','super u','supermarche','aldi','monoprix','franprix','casino']},
+  {id:'resto',     name:'Manger dehors',      icon:'🍽️', kw:['resto','restaurant','brasserie','sushi','dejeuner','diner','manger','cafe']},
+  {id:'malbouffe', name:'Malbouffe',          icon:'🍟', kw:['malbouffe','mcdo','macdo','kfc','burger','kebab','tacos','pizza','snack','bonbon','chips','fast']},
+  {id:'loisirs',   name:'Loisirs',            icon:'🎮', kw:['loisir','jeu','jeux','steam','playstation','xbox','livre']},
+  {id:'sorties',   name:'Sorties',  parent:'loisirs', icon:'🎉', kw:['sortie','bar','cine','cinema','soiree','boite','bowling','concert','billet']},
+  {id:'cadeaux',   name:'Cadeaux',  parent:'loisirs', icon:'🎁', kw:['cadeau','anniv','anniversaire']},
+  {id:'vetements', name:'Vêtements',          icon:'👕', kw:['vetement','chaussure','basket','pull','jean','t-shirt','tshirt','veste','zara','nike','adidas','sneakers']},
+  {id:'essence',   name:'Essence',            icon:'⛽', kw:['essence','carburant','gasoil','diesel','plein','sp95','sp98','peage']},
+  {id:'soins',     name:'Soins du corps',     icon:'🧴', kw:['soin','coiffeur','barbier','gel','shampoing','parfum','creme','deo','deodorant','rasoir','dentifrice']},
+  {id:'quotidien', name:'Objets du quotidien',icon:'🧺', kw:['objet','quotidien','amazon','menage','lessive','maison','cuisine']},
+  {id:'sport',     name:'Sport',              icon:'🏋️', kw:['sport','salle','whey','proteine','creatine','foot','basic','fitness']},
+  {id:'inutile',   name:'Inutile',            icon:'🤦', kw:['inutile','pulsion']},
+  {id:'imprevu',   name:'Imprévu',            icon:'⚠️', kw:['imprevu','reparation','amende','pv','medecin','pharmacie','garagiste','garage']},
+  {id:'autre',     name:'Autre',              icon:'📦', kw:[]}
+];
+const TOPCATS = CATS.filter(c=>!c.parent);
 
 let S = load();
 let tab = 'mois';
 const now = new Date();
-let curMonth = mk(now);          // mois affiché dans l'onglet "Mois"
-let revMonth = mk(now);          // mois affiché dans l'onglet "Revenus"
+const START_REV = '2026-11', START_DEP = '2026-12';   // début du suivi : revenus de novembre → dépenses de décembre
+const maxM = (a,b) => a>b?a:b;
+let curMonth = maxM(mk(now), START_DEP);   // mois affiché dans l'onglet "Mois"
+let revMonth = maxM(mk(now), START_REV);   // mois affiché dans l'onglet "Revenus"
+let statMonth = maxM(mk(now), START_DEP);  // mois affiché dans l'onglet "Stats"
+let statPeriod = 1;                        // 1, 3, 6, 12 ou 'all'
+const CAT_COLORS = {courses:'#60a5fa',resto:'#f472b6',malbouffe:'#fb923c',loisirs:'#a78bfa',vetements:'#2dd4bf',essence:'#facc15',soins:'#34d399',quotidien:'#94a3b8',sport:'#4ade80',inutile:'#f87171',imprevu:'#e879f9',autre:'#64748b'};
+let statCat = 'total';
+let draft = {cat:null, manual:false};
+let editCat = null, focusId = null;
 
 /* ---------- utilitaires ---------- */
+function fix(d){ const o = Object.assign(structuredClone(DEFAULT), d); o.settings = Object.assign(structuredClone(DEFAULT.settings), d.settings||{}); o.settings.limits = o.settings.limits||{}; return o; }
 function load(){
-  try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d) return Object.assign(structuredClone(DEFAULT), d); }catch(e){}
+  try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d) return fix(d); }catch(e){}
   return structuredClone(DEFAULT);
 }
+const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+function guess(label){
+  const n = norm(label); if(!n.trim()) return null;
+  const words = n.split(/[^a-z0-9]+/).filter(Boolean);
+  for(const c of CATS){
+    const kws = [...c.kw, norm(c.name).split(' ')[0]];
+    for(const kw of kws){ if(kw.includes(' ') ? n.includes(kw) : words.some(w=>w.startsWith(kw) || (w.length>=4 && kw.startsWith(w)))) return c.id; }
+  }
+  return null;
+}
+const catOf = id => CATS.find(c=>c.id===id) || CATS.find(c=>c.id==='autre');
+const topOf = id => { const c = catOf(id); return c.parent || c.id; };
+function leafTotals(k){ const t={}; S.depenses.filter(d=>d.month===k).forEach(d=>{ const id=catOf(d.cat).id; t[id]=r2((t[id]||0)+d.amount); }); return t; }
+function topTotals(k){ const t={}; S.depenses.filter(d=>d.month===k).forEach(d=>{ const id=topOf(d.cat); t[id]=r2((t[id]||0)+d.amount); }); return t; }
+function overLimits(k){ const t=topTotals(k), L=S.settings.limits; return TOPCATS.filter(c=>L[c.id] && (t[c.id]||0) > L[c.id]).map(c=>({c, v:t[c.id], l:L[c.id]})); }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ alert('Sauvegarde impossible : '+e.message); } }
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function mk(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
@@ -172,8 +236,9 @@ function addItem(list, month, formId){
 function delItem(list,id){ if(!confirm('Supprimer cette ligne ?')) return; S[list]=S[list].filter(x=>x.id!==id); save(); render(); }
 
 /* ---------- vues ---------- */
-function monthNav(k, varName){
-  return `<div class="mnav"><button onclick="${varName}=addM(${varName},-1);render()">‹</button><b>${mlabel(k)}</b><button onclick="${varName}=addM(${varName},1);render()">›</button></div>`;
+function monthNav(k, varName, min){
+  const atMin = min && k<=min;
+  return `<div class="mnav"><button ${atMin?'disabled style="opacity:.25"':''} onclick="${varName}=addM(${varName},-1);render()">‹</button><b>${mlabel(k)}</b><button onclick="${varName}=addM(${varName},1);render()">›</button></div>`;
 }
 
 function viewMois(){
@@ -181,22 +246,188 @@ function viewMois(){
   const funded = S.allocations[addM(k,-1)], closed = S.closures[k];
   const pct = Math.max(0, Math.min(100, budget? spent/budget*100 : 0));
   const deps = S.depenses.filter(d=>d.month===k);
-  return `<h1>Dépenses</h1>${monthNav(k,'curMonth')}
+  return `<h1>Dépenses</h1>${monthNav(k,'curMonth',START_DEP)}
   <div class="card">
     <div class="mut">Reste à dépenser</div>
     <div class="big ${reste<0?'neg':''}">${eur(reste)}</div>
     <div class="mut">${eur(spent)} dépensés sur ${eur(budget)}</div>
     <div class="bar"><div style="width:${pct}%;background:${reste<0?'var(--red)':'var(--acc)'}"></div></div>
     <div style="margin-top:10px">${funded?`<span class="pill ok">Financé par les revenus de ${mshort(addM(k,-1))}</span>`:`<span class="pill">Revenus de ${mshort(addM(k,-1))} pas encore répartis</span>`}
-    ${closed?` <span class="pill ok">Mois clôturé</span>`:''}</div>
+    ${closed?` <span class="pill ok">Mois clôturé</span>`:''}
+    ${overLimits(k).map(o=>` <span class="pill bad">${o.c.icon} ${o.c.name} : ${Math.round(o.v)} / ${Math.round(o.l)} €</span>`).join('')}</div>
   </div>
-  ${closed?'':`<form id="fdep" class="form" onsubmit="event.preventDefault();addItem('depenses','${k}','fdep')">
-    <input name="amount" inputmode="decimal" placeholder="€" autocomplete="off">
-    <input name="label" placeholder="Quoi ? (facultatif)" autocomplete="off">
-    <button class="pri">+</button></form>`}
-  <h2>${deps.length} dépense${deps.length>1?'s':''}</h2>
-  <div class="card list">${deps.length?deps.map(d=>`<div class="it"><div>${esc(d.label)||'<span class="mut">Sans libellé</span>'}<div class="mut">${new Date(d.date).toLocaleDateString('fr-FR')}</div></div><div class="row"><b>${eur(d.amount)}</b>${closed?'':`<button class="x" onclick="delItem('depenses','${d.id}')">✕</button>`}</div></div>`).join(''):'<div class="mut">Aucune dépense ce mois-ci.</div>'}</div>
+  ${closed?'':`<div class="card">
+    <div class="form2"><input id="dAmt" inputmode="decimal" placeholder="€" autocomplete="off" onkeydown="if(event.key==='Enter')addDep('${k}')">
+    <input id="dLbl" placeholder="Quoi ? (ex : courses)" autocomplete="off" oninput="onLbl(this.value)" onkeydown="if(event.key==='Enter')addDep('${k}')"></div>
+    <div class="chips" id="chips">${chipsHtml(draft.cat,'pickCat')}</div>
+    <button class="pri" style="width:100%" onclick="addDep('${k}')">Ajouter la dépense</button></div>`}
+  <h2>${deps.length} dépense${deps.length>1?'s':''}${closed?'':' · touche pour modifier'}</h2>
+  <div class="card list">${deps.length?deps.map(d=>{ const c=catOf(d.cat); return `<div class="it" ${closed?'':`onclick="editDep('${d.id}')"`}><div class="lft"><span class="ico">${c.icon}</span><div>${esc(d.label)||c.name}<div class="mut">${c.name} · ${new Date(d.date).toLocaleDateString('fr-FR')}</div></div></div><b>${eur(d.amount)}</b></div>`; }).join(''):'<div class="mut">Aucune dépense ce mois-ci.</div>'}</div>
   ${closed?`<button onclick="reopen('${k}')">Rouvrir le mois</button>`:`<button class="pri" style="width:100%" onclick="closeMonth('${k}')">Clôturer le mois et épargner le reste</button>`}`;
+}
+
+/* ---------- saisie des dépenses avec catégories ---------- */
+function chipsHtml(sel, fn){ return CATS.map(c=>`<button type="button" class="chip ${c.parent?'sub':''} ${sel===c.id?'on':''}" onclick="${fn}('${c.id}')">${c.icon} ${c.name}</button>`).join(''); }
+function refreshChips(){ const el=document.getElementById('chips'); if(el) el.innerHTML=chipsHtml(draft.cat,'pickCat'); }
+function pickCat(id){ if(draft.manual && draft.cat===id){ draft={cat:null,manual:false}; } else { draft={cat:id,manual:true}; } refreshChips(); }
+function onLbl(v){ if(draft.manual) return; draft.cat = guess(v); refreshChips(); }
+function addDep(k){
+  const a = document.getElementById('dAmt'), l = document.getElementById('dLbl');
+  const amount = num(a.value); if(!(amount>0)){ a.focus(); return; }
+  const label = l.value.trim();
+  S.depenses.unshift({id:uid(), month:k, date:today(), amount:r2(amount), label, cat: draft.cat || guess(label) || 'autre'});
+  draft = {cat:null, manual:false};
+  save(); render(); setTimeout(()=>{ const x=document.getElementById('dAmt'); x && x.focus(); },0);
+}
+function editDep(id){
+  const d = S.depenses.find(x=>x.id===id); if(!d) return; editCat = catOf(d.cat).id;
+  document.getElementById('modal').innerHTML = `<div class="modal" onclick="if(event.target===this)closeModal()"><div class="card stack">
+    <b>Modifier la dépense</b>
+    <div class="form2"><input id="eAmt" inputmode="decimal" value="${d.amount}"><input id="eLbl" placeholder="Libellé" value="${esc(d.label)}"></div>
+    <div class="chips" id="echips">${chipsHtml(editCat,'pickEdit')}</div>
+    <div class="row"><button class="dan" onclick="delDep('${id}')">Supprimer</button><div class="row"><button onclick="closeModal()">Annuler</button><button class="pri" onclick="saveEdit('${id}')">OK</button></div></div></div></div>`;
+}
+function pickEdit(id){ editCat = id; document.getElementById('echips').innerHTML = chipsHtml(editCat,'pickEdit'); }
+function saveEdit(id){
+  const d = S.depenses.find(x=>x.id===id); const a = num(document.getElementById('eAmt').value); if(!d || !(a>0)) return;
+  d.amount = r2(a); d.label = document.getElementById('eLbl').value.trim(); d.cat = editCat;
+  save(); closeModal(); render();
+}
+function delDep(id){ if(!confirm('Supprimer cette dépense ?')) return; S.depenses = S.depenses.filter(x=>x.id!==id); save(); closeModal(); render(); }
+
+/* ---------- statistiques ---------- */
+function avgPrev(k, fn){ const ms=[1,2,3].map(i=>addM(k,-i)).filter(m=>sumDep(m)>0); return ms.length ? ms.reduce((a,m)=>a+fn(m),0)/ms.length : null; }
+function deltaHtml(v, avg){
+  if(avg===null || avg===0) return '';
+  const p = Math.round((v-avg)/avg*100);
+  if(Math.abs(p)<5) return `<span class="delta mut">≈ ta moyenne</span>`;
+  return `<span class="delta ${p>0?'up':'down'}">${p>0?'▲ +':'▼ '}${p} % vs ta moyenne</span>`;
+}
+function chart(vals, labels, avg, limit){
+  const W=340,H=190,pl=10,pr=10,pt=22,pb=26,n=vals.length;
+  const max = Math.max(...vals, limit||0, avg||0, 1)*1.18;
+  const x = i => n<2 ? W/2 : pl + 14 + i*(W-pl-pr-28)/(n-1), y = v => pt + (1-v/max)*(H-pt-pb);
+  const pts = vals.map((v,i)=>`${x(i)},${y(v)}`).join(' ');
+  const hline = (v,col,txt,left) => v ? `<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="${col}" stroke-dasharray="4 4" stroke-width="1"/><text x="${left?pl:W-pr}" y="${y(v)+(left?12:-4)}" text-anchor="${left?'start':'end'}" font-size="10" fill="${col}">${txt} ${Math.round(v)} €</text>` : '';
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">
+    <path d="M${x(0)},${y(0)} L${pts.replace(/ /g,' L')} L${x(n-1)},${y(0)} Z" fill="#22c55e" fill-opacity=".12"/>
+    ${hline(limit,'#f87171','limite')}${hline(avg,'#94a3b8','moyenne',1)}
+    <polyline points="${pts}" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linejoin="round"/>
+    ${vals.map((v,i)=>`<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${limit&&v>limit?'#f87171':'#22c55e'}"/><text x="${x(i)}" y="${y(v)-9}" text-anchor="middle" font-size="11" font-weight="600" fill="#f1f5f9">${Math.round(v)}</text><text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="11" fill="#94a3b8">${labels[i]}</text>`).join('')}
+  </svg>`;
+}
+function viewMonthStats(periodChips){
+  const k = statMonth, total = sumDep(k), budget = budgetOf(k), top = topTotals(k), leaf = leafTotals(k), L = S.settings.limits;
+  const avgTotal = avgPrev(k, sumDep);
+  const evitable = r2((top.inutile||0) + (top.malbouffe||0));
+  const rows = TOPCATS.filter(c=>top[c.id]).sort((a,b)=>top[b.id]-top[a.id]);
+  const maxV = Math.max(1, ...rows.map(c=>top[c.id]));
+  const catRows = rows.map(c=>{
+    const v = top[c.id], lim = L[c.id], over = lim && v>lim;
+    const w = Math.min(100, lim ? v/lim*100 : v/maxV*100);
+    const subs = CATS.filter(s=>s.parent===c.id);
+    const subHtml = subs.length ? [{id:c.id,name:c.name+' (général)',icon:c.icon}, ...subs].filter(s=>leaf[s.id]).map(s=>`<div class="subrow"><span>${s.icon} ${s.name}</span><span>${eur(leaf[s.id])}</span></div>`).join('') : '';
+    return `<div class="cat"><div class="row"><div class="lft"><span class="ico">${c.icon}</span><div><b>${c.name}</b><div class="mut">${Math.round(v/total*100)} % du mois${lim?` · limite ${eur(lim)}`:''}</div></div></div><b class="${over?'neg':''}">${eur(v)}</b></div>
+      <div class="bar" style="margin-top:8px"><div style="width:${w}%;background:${over?'var(--red)':'var(--blue)'}"></div></div>
+      <div style="margin-top:4px">${deltaHtml(v, avgPrev(k, m=>topTotals(m)[c.id]||0))}</div>${subHtml}</div>`;
+  }).join('');
+  // évolution sur 6 mois
+  let months = [5,4,3,2,1,0].map(i=>addM(k,-i));
+  months = months.filter(m=>m>=START_DEP);
+  while(months.length>2 && sumDep(months[0])===0) months.shift(); // on ignore les mois vides du début
+  const sel = statCat==='total' ? null : catOf(statCat);
+  const vals = months.map(m => sel ? (topTotals(m)[sel.id]||0) : sumDep(m));
+  const nz = vals.slice(0,5).filter(v=>v>0); const avg6 = nz.length ? nz.reduce((a,b)=>a+b,0)/nz.length : null;
+  const lim = sel ? L[sel.id] : budget;
+  const labels = months.map(m=>{ const [y,mm]=m.split('-').map(Number); return new Date(y,mm-1,1).toLocaleDateString('fr-FR',{month:'short'}).replace('.',''); });
+  return `<h1>Stats</h1>${periodChips}${monthNav(k,'statMonth',START_DEP)}
+  <div class="card"><div class="mut">Dépensé en ${mshort(k)}</div><div class="big ${total>budget?'neg':''}">${eur(total)}</div>
+    <div class="mut">sur un budget de ${eur(budget)}</div><div style="margin-top:6px">${deltaHtml(total, avgTotal)}</div></div>
+  ${total?`<div class="card"><div class="row"><div class="lft"><span class="ico">🤦</span><div><b>Évitable</b><div class="mut">Inutile + malbouffe</div></div></div><div style="text-align:right"><b class="${evitable?'neg':''}">${eur(evitable)}</b><div class="mut">${Math.round(evitable/total*100)} % du mois</div></div></div></div>`:''}
+  <h2>Par catégorie</h2>
+  <div class="card">${catRows || '<div class="mut">Aucune dépense ce mois-ci.</div>'}</div>
+  <h2>Évolution sur 6 mois</h2>
+  <div class="scroll"><button class="chip ${statCat==='total'?'on':''}" onclick="statCat='total';render()">Total</button>${TOPCATS.map(c=>`<button class="chip ${statCat===c.id?'on':''}" onclick="statCat='${c.id}';render()">${c.icon} ${c.name}</button>`).join('')}</div>
+  <div class="card">${chart(vals, labels, avg6, lim)}<div class="mut" style="margin-top:6px">${sel?`${sel.icon} ${sel.name}`:'Total des dépenses'} · pointillés gris = ta moyenne${lim?', rouge = '+(sel?'ta limite':'ton budget'):''}</div></div>`;
+}
+
+
+/* ---------- stats sur plusieurs mois ---------- */
+const PERIODS = [[1,'Mois'],[3,'3 mois'],[6,'6 mois'],[12,'12 mois'],['all','Depuis le début']];
+function periodChips(){ return `<div class="scroll">${PERIODS.map(([v,l])=>`<button class="chip ${statPeriod===v?'on':''}" onclick="statPeriod=${typeof v==='number'?v:`'${v}'`};render()">${l}</button>`).join('')}</div>`; }
+function viewStats(){ return statPeriod===1 ? viewMonthStats(periodChips()) : viewPeriodStats(); }
+function periodMonths(){
+  const end = statMonth, ms = [];
+  if(statPeriod==='all'){ for(let m=START_DEP; m<=end; m=addM(m,1)) ms.push(m); }
+  else for(let i=statPeriod-1;i>=0;i--){ const m=addM(end,-i); if(m>=START_DEP) ms.push(m); }
+  return ms;
+}
+const shortM = m => { const [y,mm]=m.split('-').map(Number); return new Date(y,mm-1,1).toLocaleDateString('fr-FR',{month:'short'}).replace('.','') + (mm===1?' '+String(y).slice(2):''); };
+function stackChart(ms){
+  const tops = ms.map(topTotals), totals = ms.map(sumDep), budgets = ms.map(budgetOf), n = ms.length;
+  const cats = TOPCATS.filter(c=>tops.some(t=>t[c.id]));
+  const W = Math.max(340, n*52), H = 230, pl=6, pr=6, pt=22, pb=28;
+  const max = Math.max(...totals, ...budgets, 1)*1.15, slot = (W-pl-pr)/n, bw = Math.min(36, slot*.62);
+  const y = v => pt + (1-v/max)*(H-pt-pb), base = y(0);
+  let s = '';
+  ms.forEach((m,i)=>{
+    const cx = pl + slot*i + slot/2; let acc = 0;
+    cats.forEach(c=>{ const v = tops[i][c.id]||0; if(!v) return; const y1 = y(acc+v), y0 = y(acc); s += `<rect x="${cx-bw/2}" y="${y1}" width="${bw}" height="${Math.max(0,y0-y1)}" fill="${CAT_COLORS[c.id]}"/>`; acc += v; });
+    const over = totals[i] > budgets[i];
+    s += `<line x1="${cx-slot/2+3}" x2="${cx+slot/2-3}" y1="${y(budgets[i])}" y2="${y(budgets[i])}" stroke="#f87171" stroke-dasharray="3 3"/>`;
+    s += `<text x="${cx}" y="${y(totals[i])-6}" text-anchor="middle" font-size="11" font-weight="700" fill="${over?'#f87171':'#f1f5f9'}">${Math.round(totals[i])}</text>`;
+    s += `<text x="${cx}" y="${H-9}" text-anchor="middle" font-size="11" fill="#94a3b8">${shortM(m)}</text>`;
+  });
+  s += `<line x1="${pl}" x2="${W-pr}" y1="${base}" y2="${base}" stroke="#334155"/>`;
+  return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="${W>340?W+'px':'100%'}" style="display:block">${s}</svg></div>
+    <div class="legend">${cats.map(c=>`<span><span class="dot" style="background:${CAT_COLORS[c.id]}"></span>${c.name}</span>`).join('')}<span><span class="dot" style="background:none;border-top:2px dashed #f87171;border-radius:0;height:0;width:12px"></span>budget</span></div>`;
+}
+function viewPeriodStats(){
+  const ms = periodMonths(), n = ms.length, L = S.settings.limits;
+  const tops = ms.map(topTotals), leafs = ms.map(leafTotals), totals = ms.map(sumDep), budgets = ms.map(budgetOf);
+  const total = r2(totals.reduce((a,b)=>a+b,0)), budgetT = r2(budgets.reduce((a,b)=>a+b,0));
+  const active = ms.filter((m,i)=>totals[i]>0).length || 1;
+  const overMonths = ms.filter((m,i)=>totals[i]>budgets[i]).length;
+  const fromSec = -r2(S.movements.filter(mv=>mv.amount<0 && ms.some(m=>mv.source==='close:'+m || mv.source==='alloc:'+addM(m,-1))).reduce((a,mv)=>a+mv.amount,0));
+  const sumCat = id => r2(tops.reduce((a,t)=>a+(t[id]||0),0));
+  const sumLeaf = id => r2(leafs.reduce((a,t)=>a+(t[id]||0),0));
+  const cats = TOPCATS.filter(c=>sumCat(c.id)>0).sort((a,b)=>sumCat(b.id)-sumCat(a.id));
+  const maxC = Math.max(1, ...cats.map(c=>sumCat(c.id)));
+  const evitable = r2(sumCat('inutile') + sumCat('malbouffe'));
+  const catRows = cats.map(c=>{ const v=sumCat(c.id), avg=v/active, lim=L[c.id];
+    const subs = CATS.filter(s=>s.parent===c.id); const subHtml = subs.length ? [{id:c.id,name:c.name+' (général)',icon:c.icon},...subs].filter(s=>sumLeaf(s.id)).map(s=>`<div class="subrow"><span>${s.icon} ${s.name}</span><span>${eur(sumLeaf(s.id))}</span></div>`).join('') : '';
+    return `<div class="cat"><div class="row"><div class="lft"><span class="ico">${c.icon}</span><div><b>${c.name}</b><div class="mut">${Math.round(v/total*100)} % · ${eur(avg)}/mois${lim?` · limite ${eur(lim)}`:''}</div></div></div><b class="${lim&&avg>lim?'neg':''}">${eur(v)}</b></div>
+      <div class="bar" style="margin-top:8px"><div style="width:${v/maxC*100}%;background:${CAT_COLORS[c.id]}"></div></div>${subHtml}</div>`; }).join('');
+  // tableau mois par mois
+  const cell = v => v ? Math.round(v) : '<span class="mut">–</span>';
+  const head = `<tr><th></th>${ms.map(m=>`<th>${shortM(m)}</th>`).join('')}<th>Total</th><th>Moy.</th></tr>`;
+  const body = cats.map(c=>`<tr><td>${c.icon} ${c.name}</td>${tops.map(t=>`<td>${cell(t[c.id])}</td>`).join('')}<td><b>${Math.round(sumCat(c.id))}</b></td><td>${Math.round(sumCat(c.id)/active)}</td></tr>`).join('');
+  const ecarts = ms.map((m,i)=>r2(budgets[i]-totals[i]));
+  const foot = `<tr class="tot"><td>Total dépensé</td>${totals.map(v=>`<td>${cell(v)}</td>`).join('')}<td>${Math.round(total)}</td><td>${Math.round(total/active)}</td></tr>
+    <tr><td class="mut">Budget</td>${budgets.map(v=>`<td class="mut">${Math.round(v)}</td>`).join('')}<td class="mut">${Math.round(budgetT)}</td><td></td></tr>
+    <tr><td>Reste / dépassé</td>${ecarts.map(v=>`<td class="${v<0?'neg':'pos'}">${v>0?'+':''}${Math.round(v)}</td>`).join('')}<td class="${budgetT-total<0?'neg':'pos'}">${Math.round(budgetT-total)}</td><td></td></tr>`;
+  // évolution d'une catégorie
+  const sel = statCat==='total' ? null : catOf(statCat);
+  const vals = ms.map((m,i)=> sel ? (tops[i][sel.id]||0) : totals[i]);
+  const nz = vals.filter(v=>v>0), avg = nz.length ? nz.reduce((a,b)=>a+b,0)/nz.length : null;
+  const lim = sel ? L[sel.id] : S.settings.budget;
+  return `<h1>Stats</h1>${periodChips()}${monthNav(statMonth,'statMonth',START_DEP)}
+  <div class="mut" style="text-align:center;margin:-4px 0 10px">${n>1?`De ${mlabel(ms[0])} à ${mlabel(ms[n-1])} · ${n} mois`:mlabel(ms[0])}</div>
+  <div class="card"><div class="grid2">
+    <div><div class="mut">Total dépensé</div><div style="font-size:22px;font-weight:700">${eur(total)}</div></div>
+    <div><div class="mut">Moyenne / mois</div><div style="font-size:22px;font-weight:700">${eur(total/active)}</div></div>
+    <div><div class="mut">Mois au-dessus du budget</div><div style="font-size:22px;font-weight:700" class="${overMonths?'neg':'pos'}">${overMonths} / ${n}</div></div>
+    <div><div class="mut">Pris sur la sécurité</div><div style="font-size:22px;font-weight:700" class="${fromSec?'neg':''}">${eur(fromSec)}</div></div>
+  </div>${total?`<div class="mut" style="margin-top:10px">🤦 Évitable (inutile + malbouffe) : <b class="neg">${eur(evitable)}</b> · ${Math.round(evitable/total*100)} %</div>`:''}</div>
+  <h2>Dépenses mois par mois</h2>
+  <div class="card">${total?stackChart(ms):'<div class="mut">Pas encore de dépenses sur cette période.</div>'}</div>
+  <h2>Cumul par catégorie</h2>
+  <div class="card">${catRows || '<div class="mut">Rien pour l\'instant.</div>'}</div>
+  <h2>Tableau</h2>
+  <div class="card" style="padding:6px 0 6px 8px"><div style="overflow-x:auto"><table class="sheet"><thead>${head}</thead><tbody>${body}${foot}</tbody></table></div></div>
+  <h2>Évolution d'une catégorie</h2>
+  <div class="scroll"><button class="chip ${statCat==='total'?'on':''}" onclick="statCat='total';render()">Total</button>${TOPCATS.map(c=>`<button class="chip ${statCat===c.id?'on':''}" onclick="statCat='${c.id}';render()">${c.icon} ${c.name}</button>`).join('')}</div>
+  <div class="card">${n>=2?chart(vals, ms.map(shortM), avg, lim):'<div class="mut">Il faut au moins 2 mois pour voir une évolution.</div>'}</div>`;
 }
 
 function splitTable(parts){
@@ -224,7 +455,7 @@ function viewRevenus(){
       <tr><td><b>${diff>=0?'Surplus':'Manque'}</b></td><td class="${diff>=0?'pos':'neg'}">${eur(diff)}</td></tr></table>${prev}
       <button class="pri" style="width:100%;margin-top:12px" ${total?'':'disabled'} onclick="if(confirm('Valider la répartition ?'))allocate('${k}')">Répartir → budget de ${mshort(next)}</button></div>`;
   }
-  return `<h1>Revenus</h1>${monthNav(k,'revMonth')}
+  return `<h1>Revenus</h1>${monthNav(k,'revMonth',START_REV)}
   <div class="card"><div class="mut">Gagné en ${mshort(k)}</div><div class="big">${eur(total)}</div></div>
   ${a?'':`<form id="frev" class="form" onsubmit="event.preventDefault();addItem('revenus','${k}','frev')">
     <input name="amount" inputmode="decimal" placeholder="€" autocomplete="off">
@@ -276,34 +507,41 @@ function saveMov(p,sign){
 function viewReglages(){
   const st = S.settings;
   const pctBlock = (key,title) => { const p = st[key]; const sum = p.securite+p.vacances+p.projet+p.invest;
-    return `<div class="card"><b>${title}</b><div style="margin-top:10px">${['securite','vacances','projet','invest'].map(x=>`<div class="pct"><span>${x==='invest'?'Investissement':POTS[x]}</span><input inputmode="decimal" value="${p[x]}" onchange="setPct('${key}','${x}',this.value)"></div>`).join('')}</div>
-    <div class="${sum===100?'mut':'warn'}">Total : ${sum} %${sum===100?'':' — doit faire 100 %'}</div></div>`; };
+    return `<div class="card"><b>${title}</b><div style="margin-top:10px">${['securite','vacances','projet','invest'].map(x=>`<div class="pct"><span>${x==='invest'?'Investissement':POTS[x]}</span><input inputmode="decimal" value="${p[x]}" oninput="setPct('${key}','${x}',this.value)"></div>`).join('')}</div>
+    <div id="sum-${key}" class="${sum===100?'mut':'warn'}">Total : ${sum} %${sum===100?'':' — doit faire 100 %'}</div></div>`; };
   return `<h1>Réglages</h1>
-  <h2>Charges fixes · ${eur(fixedTotal())}</h2>
-  <div class="card list">${st.charges.map(c=>`<div class="it" style="gap:8px"><input value="${esc(c.label)}" onchange="setCharge('${c.id}','label',this.value)"><input style="width:110px" inputmode="decimal" value="${c.amount}" onchange="setCharge('${c.id}','amount',this.value)"><button class="x" onclick="delCharge('${c.id}')">✕</button></div>`).join('')}
-  <button class="sm" style="margin-top:10px" onclick="S.settings.charges.push({id:uid(),label:'Nouvelle charge',amount:0});save();render()">+ Ajouter une charge</button></div>
+  <h2>Charges fixes · <span id="ftot">${eur(fixedTotal())}</span></h2>
+  <div class="card list">${st.charges.map(c=>`<div class="it" style="gap:8px"><input id="cl-${c.id}" placeholder="Nom (ex : forfait téléphone)" value="${esc(c.label)}" oninput="setCharge('${c.id}','label',this.value)"><input style="width:100px" inputmode="decimal" placeholder="€" value="${c.amount||''}" oninput="setCharge('${c.id}','amount',this.value)"><button class="x" onclick="delCharge('${c.id}')">✕</button></div>`).join('')}
+  <button class="sm" style="margin-top:10px" onclick="addCharge()">+ Ajouter une charge</button></div>
   <h2>Budget</h2>
-  <div class="card"><div class="pct"><span>Dépenses autorisées / mois</span><input inputmode="decimal" value="${st.budget}" onchange="setNum('budget',this.value)"></div>
-  <div class="mut">Minimum à gagner par mois pour ne pas être en perte : <b>${eur(fixedTotal()+st.budget)}</b></div></div>
+  <div class="card"><div class="pct"><span>Dépenses autorisées / mois</span><input inputmode="decimal" value="${st.budget}" oninput="setNum('budget',this.value)"></div>
+  <div class="mut">Minimum à gagner par mois pour ne pas être en perte : <b id="fmin">${eur(fixedTotal()+st.budget)}</b></div></div>
+  <h2>Limites par catégorie</h2>
+  <div class="card"><div class="mut" style="margin-bottom:10px">Facultatif. Si tu dépasses, ça passe en rouge dans Mois et Stats.</div>
+  ${TOPCATS.map(c=>`<div class="pct"><span>${c.icon} ${c.name}</span><input inputmode="decimal" placeholder="—" value="${st.limits[c.id]??''}" oninput="setLimit('${c.id}',this.value)"></div>`).join('')}</div>
   <h2>Répartition du surplus</h2>
-  <div class="card"><div class="pct"><span>Objectif épargne sécurité</span><input inputmode="decimal" value="${st.secCap}" onchange="setNum('secCap',this.value)"></div></div>
+  <div class="card"><div class="pct"><span>Objectif épargne sécurité</span><input inputmode="decimal" value="${st.secCap}" oninput="setNum('secCap',this.value)"></div></div>
   ${pctBlock('p1','Phase 1 · sécurité sous l\'objectif')}
   ${pctBlock('p2','Phase 2 · objectif sécurité atteint')}
   <div class="card"><b>Investissement</b>
-    <div class="pct" style="margin-top:10px"><span>Tout en PEA jusqu'à (€)</span><input inputmode="decimal" value="${st.investThreshold}" onchange="setNum('investThreshold',this.value)"></div>
-    <div class="pct"><span>Au-delà : % PEA (reste en assurance vie)</span><input inputmode="decimal" value="${st.peaPct}" onchange="setNum('peaPct',this.value)"></div></div>
+    <div class="pct" style="margin-top:10px"><span>Tout en PEA jusqu'à (€)</span><input inputmode="decimal" value="${st.investThreshold}" oninput="setNum('investThreshold',this.value)"></div>
+    <div class="pct"><span>Au-delà : % PEA (reste en assurance vie)</span><input inputmode="decimal" value="${st.peaPct}" oninput="setNum('peaPct',this.value)"></div></div>
   <h2>Sauvegarde</h2>
   <div class="card stack"><div class="mut">Tes données restent uniquement sur ce téléphone. Fais une sauvegarde de temps en temps.</div>
     <button onclick="exportData()">Exporter une sauvegarde</button>
     <button onclick="document.getElementById('imp').click()">Importer une sauvegarde</button>
     <input id="imp" type="file" accept=".json,application/json" style="display:none" onchange="importData(this.files[0])">
     <button class="dan" onclick="if(confirm('Tout effacer ? Irréversible.')&&confirm('Vraiment tout effacer ?')){S=structuredClone(DEFAULT);save();render()}">Tout effacer</button></div>
-  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v1</div>`;
+  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v4</div>`;
 }
-function setCharge(id,f,v){ const c=S.settings.charges.find(c=>c.id===id); if(!c) return; c[f]= f==='amount'?(num(v)||0):v; save(); render(); }
+// Les réglages se mettent à jour pendant la frappe, sans redessiner la page (pour ne pas perdre le champ en cours)
+function refreshTotals(){ const a=document.getElementById('ftot'), b=document.getElementById('fmin'); if(a) a.textContent=eur(fixedTotal()); if(b) b.textContent=eur(fixedTotal()+S.settings.budget); }
+function setCharge(id,f,v){ const c=S.settings.charges.find(c=>c.id===id); if(!c) return; c[f]= f==='amount'?(num(v)||0):v; save(); refreshTotals(); }
+function addCharge(){ const id=uid(); S.settings.charges.push({id,label:'',amount:0}); focusId='cl-'+id; save(); render(); }
 function delCharge(id){ S.settings.charges=S.settings.charges.filter(c=>c.id!==id); save(); render(); }
-function setNum(f,v){ const n=num(v); if(isFinite(n)&&n>=0){ S.settings[f]=n; save(); } render(); }
-function setPct(k,x,v){ const n=num(v); if(isFinite(n)&&n>=0){ S.settings[k][x]=n; save(); } render(); }
+function setNum(f,v){ const n=num(v); if(isFinite(n)&&n>=0){ S.settings[f]=n; save(); refreshTotals(); } }
+function setPct(k,x,v){ const n=num(v); if(isFinite(n)&&n>=0){ S.settings[k][x]=n; save(); const p=S.settings[k], s=p.securite+p.vacances+p.projet+p.invest, el=document.getElementById('sum-'+k); if(el){ el.textContent=`Total : ${s} %${s===100?'':' — doit faire 100 %'}`; el.className = s===100?'mut':'warn'; } } }
+function setLimit(id,v){ const n=num(v); if(isFinite(n)&&n>0) S.settings.limits[id]=n; else delete S.settings.limits[id]; save(); }
 function exportData(){
   const blob = new Blob([JSON.stringify(S,null,1)],{type:'application/json'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mon-budget-'+today()+'.json'; a.click();
@@ -311,16 +549,32 @@ function exportData(){
 }
 function importData(file){
   if(!file) return; const r = new FileReader();
-  r.onload = () => { try{ const d = JSON.parse(r.result); if(!d.settings||!d.movements) throw 0; if(!confirm('Remplacer toutes les données actuelles par cette sauvegarde ?')) return; S = Object.assign(structuredClone(DEFAULT), d); save(); render(); alert('Sauvegarde importée.'); }catch(e){ alert('Fichier invalide.'); } };
+  r.onload = () => { try{ const d = JSON.parse(r.result); if(!d.settings||!d.movements) throw 0; if(!confirm('Remplacer toutes les données actuelles par cette sauvegarde ?')) return; S = fix(d); save(); render(); alert('Sauvegarde importée.'); }catch(e){ alert('Fichier invalide.'); } };
   r.readAsText(file);
 }
 
+
+/* ---------- notes ---------- */
+function viewNotes(){
+  return `<h1>Notes</h1>
+  <button class="pri" style="width:100%;margin-bottom:12px" onclick="addNote()">+ Nouvelle note</button>
+  ${S.notes.length ? S.notes.map(n=>`<div class="card"><textarea class="note" id="n-${n.id}" placeholder="Écris ta note…" oninput="setNote('${n.id}',this)">${esc(n.text)}</textarea>
+    <div class="row" style="margin-top:6px"><span class="mut" id="nd-${n.id}">${new Date(n.date).toLocaleDateString('fr-FR')}</span><button class="x" onclick="delNote('${n.id}')">🗑️</button></div></div>`).join('')
+  : '<div class="mut" style="text-align:center;margin-top:30px">Aucune note pour l\'instant.</div>'}`;
+}
+function grow(t){ t.style.height='auto'; t.style.height=t.scrollHeight+'px'; }
+function addNote(){ const id=uid(); S.notes.unshift({id, text:'', date:today()}); focusId='n-'+id; save(); render(); }
+function setNote(id,t){ const n=S.notes.find(x=>x.id===id); if(!n) return; n.text=t.value; n.date=today(); save(); grow(t); }
+function delNote(id){ const n=S.notes.find(x=>x.id===id); if(n && n.text.trim() && !confirm('Supprimer cette note ?')) return; S.notes=S.notes.filter(x=>x.id!==id); save(); render(); }
+
 /* ---------- rendu ---------- */
-const TABS = [['mois','💸','Mois'],['revenus','💶','Revenus'],['epargne','🏦','Épargne'],['reglages','⚙️','Réglages']];
+const TABS = [['mois','💸','Mois'],['revenus','💶','Revenus'],['stats','📊','Stats'],['epargne','🏦','Épargne'],['notes','📝','Notes'],['reglages','⚙️','Réglages']];
 function render(){
-  const v = {mois:viewMois, revenus:viewRevenus, epargne:viewEpargne, reglages:viewReglages}[tab];
+  const v = {mois:viewMois, revenus:viewRevenus, stats:viewStats, epargne:viewEpargne, notes:viewNotes, reglages:viewReglages}[tab];
   document.getElementById('app').innerHTML = v();
   document.getElementById('nav').innerHTML = TABS.map(([k,i,l])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';render();scrollTo(0,0)"><span>${i}</span>${l}</button>`).join('');
+  document.querySelectorAll('textarea.note').forEach(grow);
+  if(focusId){ const f=document.getElementById(focusId); focusId=null; if(f){ f.focus(); f.scrollIntoView({block:'center'}); } }
 }
 render();
 
