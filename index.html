@@ -99,13 +99,15 @@ const DEFAULT = {
     investThreshold:100,
     peaPct:70,
     limits:{},
-    alertGap:15
+    alertGap:15,
+    hiddenCats:[],
+    customCats:[]
   },
   revenus:[], depenses:[], allocations:{}, closures:{}, movements:[], peaValue:null, notes:[]
 };
 
 // Catégories de dépenses. "parent" = sous-catégorie (comptée aussi dans le parent). kw = mots qui la devinent.
-const CATS = [
+const BASE_CATS = [
   {id:'courses',   name:'Courses',            icon:'🛒', kw:['course','carrefour','leclerc','lidl','auchan','intermarche','super u','supermarche','aldi','monoprix','franprix','casino']},
   {id:'resto',     name:'Manger dehors',      icon:'🍽️', kw:['resto','restaurant','brasserie','sushi','dejeuner','diner','manger','cafe']},
   {id:'malbouffe', name:'Malbouffe',          icon:'🍟', kw:['malbouffe','mcdo','macdo','kfc','burger','kebab','tacos','pizza','snack','bonbon','chips','fast']},
@@ -121,7 +123,22 @@ const CATS = [
   {id:'imprevu',   name:'Imprévu',            icon:'⚠️', kw:['imprevu','reparation','amende','pv','medecin','pharmacie','garagiste','garage']},
   {id:'autre',     name:'Autre',              icon:'📦', kw:[]}
 ];
-const TOPCATS = CATS.filter(c=>!c.parent);
+// Catégories modifiables : on peut en retirer (cachées, l'historique reste) et en créer
+const PALETTE = ['#38bdf8','#f97316','#a3e635','#c084fc','#fb7185','#22d3ee','#eab308','#10b981','#818cf8','#f43f5e'];
+const isHidden = id => (S.settings.hiddenCats||[]).includes(id);
+function allCats(){
+  const list = [...BASE_CATS, ...(S.settings.customCats||[])];
+  const tops = list.filter(c=>!c.parent), out = [];
+  tops.forEach(t=>{ out.push(t); list.filter(c=>c.parent===t.id).forEach(c=>out.push(c)); });
+  list.filter(c=>c.parent && !tops.some(t=>t.id===c.parent)).forEach(c=>out.push(c));
+  // "Autre" toujours en dernier
+  return out.filter(c=>c.id!=='autre').concat(out.filter(c=>c.id==='autre'));
+}
+const cats = () => allCats().filter(c=>!isHidden(c.id));                        // catégories visibles
+const isTop = c => !c.parent || isHidden(c.parent);
+const topcats = () => cats().filter(isTop);                                    // catégories principales visibles
+const allTops = () => allCats().filter(isTop);                                 // y compris retirées (pour l'historique)
+const colorOf = id => CAT_COLORS[id] || PALETTE[[...id].reduce((a,ch)=>a+ch.charCodeAt(0),0) % PALETTE.length];
 
 let S = load();
 let tab = 'mois';
@@ -147,17 +164,17 @@ const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/
 function guess(label){
   const n = norm(label); if(!n.trim()) return null;
   const words = n.split(/[^a-z0-9]+/).filter(Boolean);
-  for(const c of CATS){
+  for(const c of cats()){
     const kws = [...c.kw, norm(c.name).split(' ')[0]];
     for(const kw of kws){ if(kw.includes(' ') ? n.includes(kw) : words.some(w=>w.startsWith(kw) || (w.length>=4 && kw.startsWith(w)))) return c.id; }
   }
   return null;
 }
-const catOf = id => CATS.find(c=>c.id===id) || CATS.find(c=>c.id==='autre');
-const topOf = id => { const c = catOf(id); return c.parent || c.id; };
+const catOf = id => allCats().find(c=>c.id===id) || BASE_CATS.find(c=>c.id==='autre');
+const topOf = id => { const c = catOf(id); return isTop(c) ? c.id : c.parent; };
 function leafTotals(k){ const t={}; S.depenses.filter(d=>d.month===k).forEach(d=>{ const id=catOf(d.cat).id; t[id]=r2((t[id]||0)+d.amount); }); return t; }
 function topTotals(k){ const t={}; S.depenses.filter(d=>d.month===k).forEach(d=>{ const id=topOf(d.cat); t[id]=r2((t[id]||0)+d.amount); }); return t; }
-function overLimits(k){ const t=topTotals(k), L=S.settings.limits; return TOPCATS.filter(c=>L[c.id] && (t[c.id]||0) > L[c.id]).map(c=>({c, v:t[c.id], l:L[c.id]})); }
+function overLimits(k){ const t=topTotals(k), L=S.settings.limits; return allTops().filter(c=>L[c.id] && (t[c.id]||0) > L[c.id]).map(c=>({c, v:t[c.id], l:L[c.id]})); }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ alert('Sauvegarde impossible : '+e.message); } }
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function mk(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
@@ -272,7 +289,7 @@ function viewMois(){
 }
 
 /* ---------- saisie des dépenses avec catégories ---------- */
-function chipsHtml(sel, fn){ return CATS.map(c=>`<button type="button" class="chip ${c.parent?'sub':''} ${sel===c.id?'on':''}" onclick="${fn}('${c.id}')">${c.icon} ${c.name}</button>`).join(''); }
+function chipsHtml(sel, fn){ return cats().map(c=>`<button type="button" class="chip ${isTop(c)?'':'sub'} ${sel===c.id?'on':''}" onclick="${fn}('${c.id}')">${c.icon} ${c.name}</button>`).join(''); }
 function refreshChips(){ const el=document.getElementById('chips'); if(el) el.innerHTML=chipsHtml(draft.cat,'pickCat'); updWarn(); }
 // Limite mensuelle de la catégorie (ou de sa catégorie parente)
 function limitInfo(cat, k, extra){
@@ -341,12 +358,12 @@ function viewMonthStats(periodChips){
   const k = statMonth, total = sumDep(k), budget = budgetOf(k), top = topTotals(k), leaf = leafTotals(k), L = S.settings.limits;
   const avgTotal = avgPrev(k, sumDep);
   const evitable = r2((top.inutile||0) + (top.malbouffe||0));
-  const rows = TOPCATS.filter(c=>top[c.id]).sort((a,b)=>top[b.id]-top[a.id]);
+  const rows = allTops().filter(c=>top[c.id]).sort((a,b)=>top[b.id]-top[a.id]);
   const maxV = Math.max(1, ...rows.map(c=>top[c.id]));
   const catRows = rows.map(c=>{
     const v = top[c.id], lim = L[c.id], over = lim && v>lim;
     const w = Math.min(100, lim ? v/lim*100 : v/maxV*100);
-    const subs = CATS.filter(s=>s.parent===c.id);
+    const subs = allCats().filter(s=>s.parent===c.id);
     const subHtml = subs.length ? [{id:c.id,name:c.name+' (général)',icon:c.icon}, ...subs].filter(s=>leaf[s.id]).map(s=>`<div class="subrow"><span>${s.icon} ${s.name}</span><span>${eur(leaf[s.id])}</span></div>`).join('') : '';
     return `<div class="cat"><div class="row"><div class="lft"><span class="ico">${c.icon}</span><div><b>${c.name}</b><div class="mut">${Math.round(v/total*100)} % du mois${lim?` · limite ${eur(lim)}`:''}</div></div></div><b class="${over?'neg':''}">${eur(v)}</b></div>
       <div class="bar" style="margin-top:8px"><div style="width:${w}%;background:${over?'var(--red)':'var(--blue)'}"></div></div>
@@ -364,11 +381,11 @@ function viewMonthStats(periodChips){
   return `<h1>Stats</h1>${periodChips}${monthNav(k,'statMonth',START_DEP)}
   <div class="card"><div class="mut">Dépensé en ${mshort(k)}</div><div class="big ${total>budget?'neg':''}">${eur(total)}</div>
     <div class="mut">sur un budget de ${eur(budget)}</div><div style="margin-top:6px">${deltaHtml(total, avgTotal)}</div></div>
-  ${total?`<div class="card"><div class="row"><div class="lft"><span class="ico">🤦</span><div><b>Évitable</b><div class="mut">Inutile + malbouffe</div></div></div><div style="text-align:right"><b class="${evitable?'neg':''}">${eur(evitable)}</b><div class="mut">${Math.round(evitable/total*100)} % du mois</div></div></div></div>`:''}
+  ${total?`<div class="card"><div class="row"><div class="lft"><span class="ico">🤦</span><div><b>Évitable</b><div class="mut">${['inutile','malbouffe'].filter(x=>!isHidden(x)).map(x=>catOf(x).name).join(' + ')||'Inutile + malbouffe'}</div></div></div><div style="text-align:right"><b class="${evitable?'neg':''}">${eur(evitable)}</b><div class="mut">${Math.round(evitable/total*100)} % du mois</div></div></div></div>`:''}
   <h2>Par catégorie</h2>
   <div class="card">${catRows || '<div class="mut">Aucune dépense ce mois-ci.</div>'}</div>
   <h2>Évolution sur 6 mois</h2>
-  <div class="scroll"><button class="chip ${statCat==='total'?'on':''}" onclick="statCat='total';render()">Total</button>${TOPCATS.map(c=>`<button class="chip ${statCat===c.id?'on':''}" onclick="statCat='${c.id}';render()">${c.icon} ${c.name}</button>`).join('')}</div>
+  <div class="scroll"><button class="chip ${statCat==='total'?'on':''}" onclick="statCat='total';render()">Total</button>${topcats().map(c=>`<button class="chip ${statCat===c.id?'on':''}" onclick="statCat='${c.id}';render()">${c.icon} ${c.name}</button>`).join('')}</div>
   <div class="card">${chart(vals, labels, avg6, lim)}<div class="mut" style="margin-top:6px">${sel?`${sel.icon} ${sel.name}`:'Total des dépenses'} · pointillés gris = ta moyenne${lim?', rouge = '+(sel?'ta limite':'ton budget'):''}</div></div>`;
 }
 
@@ -386,14 +403,14 @@ function periodMonths(){
 const shortM = m => { const [y,mm]=m.split('-').map(Number); return new Date(y,mm-1,1).toLocaleDateString('fr-FR',{month:'short'}).replace('.','') + (mm===1?' '+String(y).slice(2):''); };
 function stackChart(ms){
   const tops = ms.map(topTotals), totals = ms.map(sumDep), budgets = ms.map(budgetOf), n = ms.length;
-  const cats = TOPCATS.filter(c=>tops.some(t=>t[c.id]));
+  const cats = allTops().filter(c=>tops.some(t=>t[c.id]));
   const W = Math.max(340, n*52), H = 230, pl=6, pr=6, pt=22, pb=28;
   const max = Math.max(...totals, ...budgets, 1)*1.15, slot = (W-pl-pr)/n, bw = Math.min(36, slot*.62);
   const y = v => pt + (1-v/max)*(H-pt-pb), base = y(0);
   let s = '';
   ms.forEach((m,i)=>{
     const cx = pl + slot*i + slot/2; let acc = 0;
-    cats.forEach(c=>{ const v = tops[i][c.id]||0; if(!v) return; const y1 = y(acc+v), y0 = y(acc); s += `<rect x="${cx-bw/2}" y="${y1}" width="${bw}" height="${Math.max(0,y0-y1)}" fill="${CAT_COLORS[c.id]}"/>`; acc += v; });
+    cats.forEach(c=>{ const v = tops[i][c.id]||0; if(!v) return; const y1 = y(acc+v), y0 = y(acc); s += `<rect x="${cx-bw/2}" y="${y1}" width="${bw}" height="${Math.max(0,y0-y1)}" fill="${colorOf(c.id)}"/>`; acc += v; });
     const over = totals[i] > budgets[i];
     s += `<line x1="${cx-slot/2+3}" x2="${cx+slot/2-3}" y1="${y(budgets[i])}" y2="${y(budgets[i])}" stroke="#f87171" stroke-dasharray="3 3"/>`;
     s += `<text x="${cx}" y="${y(totals[i])-6}" text-anchor="middle" font-size="11" font-weight="700" fill="${over?'#f87171':'#f1f5f9'}">${Math.round(totals[i])}</text>`;
@@ -401,7 +418,7 @@ function stackChart(ms){
   });
   s += `<line x1="${pl}" x2="${W-pr}" y1="${base}" y2="${base}" stroke="#334155"/>`;
   return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="${W>340?W+'px':'100%'}" style="display:block">${s}</svg></div>
-    <div class="legend">${cats.map(c=>`<span><span class="dot" style="background:${CAT_COLORS[c.id]}"></span>${c.name}</span>`).join('')}<span><span class="dot" style="background:none;border-top:2px dashed #f87171;border-radius:0;height:0;width:12px"></span>budget</span></div>`;
+    <div class="legend">${cats.map(c=>`<span><span class="dot" style="background:${colorOf(c.id)}"></span>${c.name}</span>`).join('')}<span><span class="dot" style="background:none;border-top:2px dashed #f87171;border-radius:0;height:0;width:12px"></span>budget</span></div>`;
 }
 function viewPeriodStats(){
   const ms = periodMonths(), n = ms.length, L = S.settings.limits;
@@ -412,13 +429,13 @@ function viewPeriodStats(){
   const fromSec = -r2(S.movements.filter(mv=>mv.amount<0 && ms.some(m=>mv.source==='close:'+m || mv.source==='alloc:'+addM(m,-1))).reduce((a,mv)=>a+mv.amount,0));
   const sumCat = id => r2(tops.reduce((a,t)=>a+(t[id]||0),0));
   const sumLeaf = id => r2(leafs.reduce((a,t)=>a+(t[id]||0),0));
-  const cats = TOPCATS.filter(c=>sumCat(c.id)>0).sort((a,b)=>sumCat(b.id)-sumCat(a.id));
+  const cats = allTops().filter(c=>sumCat(c.id)>0).sort((a,b)=>sumCat(b.id)-sumCat(a.id));
   const maxC = Math.max(1, ...cats.map(c=>sumCat(c.id)));
   const evitable = r2(sumCat('inutile') + sumCat('malbouffe'));
   const catRows = cats.map(c=>{ const v=sumCat(c.id), avg=v/active, lim=L[c.id];
-    const subs = CATS.filter(s=>s.parent===c.id); const subHtml = subs.length ? [{id:c.id,name:c.name+' (général)',icon:c.icon},...subs].filter(s=>sumLeaf(s.id)).map(s=>`<div class="subrow"><span>${s.icon} ${s.name}</span><span>${eur(sumLeaf(s.id))}</span></div>`).join('') : '';
+    const subs = allCats().filter(s=>s.parent===c.id); const subHtml = subs.length ? [{id:c.id,name:c.name+' (général)',icon:c.icon},...subs].filter(s=>sumLeaf(s.id)).map(s=>`<div class="subrow"><span>${s.icon} ${s.name}</span><span>${eur(sumLeaf(s.id))}</span></div>`).join('') : '';
     return `<div class="cat"><div class="row"><div class="lft"><span class="ico">${c.icon}</span><div><b>${c.name}</b><div class="mut">${Math.round(v/total*100)} % · ${eur(avg)}/mois${lim?` · limite ${eur(lim)}`:''}</div></div></div><b class="${lim&&avg>lim?'neg':''}">${eur(v)}</b></div>
-      <div class="bar" style="margin-top:8px"><div style="width:${v/maxC*100}%;background:${CAT_COLORS[c.id]}"></div></div>${subHtml}</div>`; }).join('');
+      <div class="bar" style="margin-top:8px"><div style="width:${v/maxC*100}%;background:${colorOf(c.id)}"></div></div>${subHtml}</div>`; }).join('');
   // tableau mois par mois
   const cell = v => v ? Math.round(v) : '<span class="mut">–</span>';
   const head = `<tr><th></th>${ms.map(m=>`<th>${shortM(m)}</th>`).join('')}<th>Total</th><th>Moy.</th></tr>`;
@@ -447,7 +464,7 @@ function viewPeriodStats(){
   <h2>Tableau</h2>
   <div class="card" style="padding:6px 0 6px 8px"><div style="overflow-x:auto"><table class="sheet"><thead>${head}</thead><tbody>${body}${foot}</tbody></table></div></div>
   <h2>Évolution d'une catégorie</h2>
-  <div class="scroll"><button class="chip ${statCat==='total'?'on':''}" onclick="statCat='total';render()">Total</button>${TOPCATS.map(c=>`<button class="chip ${statCat===c.id?'on':''}" onclick="statCat='${c.id}';render()">${c.icon} ${c.name}</button>`).join('')}</div>
+  <div class="scroll"><button class="chip ${statCat==='total'?'on':''}" onclick="statCat='total';render()">Total</button>${topcats().map(c=>`<button class="chip ${statCat===c.id?'on':''}" onclick="statCat='${c.id}';render()">${c.icon} ${c.name}</button>`).join('')}</div>
   <div class="card">${n>=2?chart(vals, ms.map(shortM), avg, lim):'<div class="mut">Il faut au moins 2 mois pour voir une évolution.</div>'}</div>`;
 }
 
@@ -537,10 +554,17 @@ function viewReglages(){
   <h2>Budget</h2>
   <div class="card"><div class="pct"><span>Dépenses autorisées / mois</span><input inputmode="decimal" value="${st.budget}" oninput="setNum('budget',this.value)"></div>
   <div class="mut">Minimum à gagner par mois pour ne pas être en perte : <b id="fmin">${eur(fixedTotal()+st.budget)}</b></div></div>
+  <h2>Catégories</h2>
+  <div class="card list">${cats().map(c=>`<div class="it"><div class="lft">${isTop(c)?'':'<span style="width:22px;color:var(--mut)">↳</span>'}<span class="ico">${c.icon}</span>${esc(c.name)}</div>${c.id==='autre'?'<span class="mut" style="font-size:12px">par défaut</span>':`<button class="x" onclick="hideCat('${c.id}')">✕</button>`}</div>`).join('')}</div>
+  <div class="card stack"><b>Créer une catégorie</b>
+    <div style="display:grid;grid-template-columns:64px 1fr;gap:8px"><input id="ncIcon" placeholder="🏷️" maxlength="4" style="text-align:center"><input id="ncName" placeholder="Nom (ex : Abonnements)"></div>
+    <select id="ncParent"><option value="">Catégorie principale</option>${topcats().filter(c=>c.id!=='autre').map(c=>`<option value="${c.id}">Sous-catégorie de ${c.icon} ${esc(c.name)}</option>`).join('')}</select>
+    <button class="pri" onclick="createCat()">Créer</button></div>
+  ${(S.settings.hiddenCats||[]).length?`<div class="card"><div class="mut" style="margin-bottom:8px">Catégories retirées (tes anciennes dépenses restent dans les stats) :</div><div class="chips" style="margin:0">${S.settings.hiddenCats.map(id=>{const c=catOf(id); return `<button class="chip" onclick="showCat('${id}')">↺ ${c.icon} ${esc(c.name)}</button>`;}).join('')}</div></div>`:''}
   <h2>Limites par catégorie</h2>
   <div class="card"><div class="mut" style="margin-bottom:10px">Facultatif. Si tu dépasses, ça passe en rouge dans Mois et Stats, et tu es prévenu avant d'ajouter la dépense.</div>
   <div class="pct"><span>⚠️ Prévenir quand il reste moins de (€)</span><input inputmode="decimal" value="${st.alertGap}" oninput="setNum('alertGap',this.value)"></div>
-  ${TOPCATS.map(c=>`<div class="pct"><span>${c.icon} ${c.name}</span><input inputmode="decimal" placeholder="—" value="${st.limits[c.id]??''}" oninput="setLimit('${c.id}',this.value)"></div>`).join('')}</div>
+  ${topcats().map(c=>`<div class="pct"><span>${c.icon} ${c.name}</span><input inputmode="decimal" placeholder="—" value="${st.limits[c.id]??''}" oninput="setLimit('${c.id}',this.value)"></div>`).join('')}</div>
   <h2>Répartition du surplus</h2>
   <div class="card"><div class="pct"><span>Objectif épargne sécurité</span><input inputmode="decimal" value="${st.secCap}" oninput="setNum('secCap',this.value)"></div></div>
   ${pctBlock('p1','Phase 1 · sécurité sous l\'objectif')}
@@ -554,9 +578,26 @@ function viewReglages(){
     <button onclick="document.getElementById('imp').click()">Importer une sauvegarde</button>
     <input id="imp" type="file" accept=".json,application/json" style="display:none" onchange="importData(this.files[0])">
     <button class="dan" onclick="if(confirm('Tout effacer ? Irréversible.')&&confirm('Vraiment tout effacer ?')){S=structuredClone(DEFAULT);save();render()}">Tout effacer</button></div>
-  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v5</div>`;
+  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v6</div>`;
 }
 // Les réglages se mettent à jour pendant la frappe, sans redessiner la page (pour ne pas perdre le champ en cours)
+
+function hideCat(id){
+  const c = catOf(id), kids = cats().filter(x=>x.parent===id);
+  if(!confirm(`Retirer ${c.icon} ${c.name}${kids.length?' (ses sous-catégories deviendront des catégories principales)':''} ?\n\nTes anciennes dépenses dans cette catégorie restent dans les stats. Tu pourras la remettre plus tard.`)) return;
+  S.settings.hiddenCats = [...new Set([...(S.settings.hiddenCats||[]), id])];
+  if(draft.cat===id) draft={cat:null,manual:false};
+  save(); render();
+}
+function showCat(id){ S.settings.hiddenCats = (S.settings.hiddenCats||[]).filter(x=>x!==id); save(); render(); }
+function createCat(){
+  const name = document.getElementById('ncName').value.trim(); if(!name){ document.getElementById('ncName').focus(); return; }
+  const icon = document.getElementById('ncIcon').value.trim() || '🏷️', parent = document.getElementById('ncParent').value || undefined;
+  const exist = allCats().find(c=>norm(c.name)===norm(name));
+  if(exist){ if(isHidden(exist.id)){ showCat(exist.id); alert(`${exist.name} existait déjà : je l'ai remise.`); } else alert(`La catégorie ${exist.name} existe déjà.`); return; }
+  S.settings.customCats = [...(S.settings.customCats||[]), {id:'u'+uid(), name, icon, parent, kw:[]}];
+  save(); render();
+}
 function refreshTotals(){ const a=document.getElementById('ftot'), b=document.getElementById('fmin'); if(a) a.textContent=eur(fixedTotal()); if(b) b.textContent=eur(fixedTotal()+S.settings.budget); }
 function setCharge(id,f,v){ const c=S.settings.charges.find(c=>c.id===id); if(!c) return; c[f]= f==='amount'?(num(v)||0):v; save(); refreshTotals(); }
 function addCharge(){ const id=uid(); S.settings.charges.push({id,label:'',amount:0}); focusId='cl-'+id; save(); render(); }
