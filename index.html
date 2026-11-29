@@ -74,6 +74,9 @@ textarea.note{background:transparent;color:var(--txt);border:0;width:100%;font:i
 .sheet tr.tot td{font-weight:700;border-top:2px solid #475569}
 .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mut);margin-top:8px}
+.alert{border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:10px;background:#422006;color:#fde68a}
+.alert.red{background:#7f1d1d;color:#fecaca;font-weight:600}
+.alert.ok{background:var(--card2);color:var(--mut)}
 .scroll{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:8px}.scroll .chip{white-space:nowrap}
 </style>
 </head>
@@ -95,7 +98,8 @@ const DEFAULT = {
     p2:{securite:0,vacances:40,projet:30,invest:30},
     investThreshold:100,
     peaPct:70,
-    limits:{}
+    limits:{},
+    alertGap:15
   },
   revenus:[], depenses:[], allocations:{}, closures:{}, movements:[], peaValue:null, notes:[]
 };
@@ -257,9 +261,10 @@ function viewMois(){
     ${overLimits(k).map(o=>` <span class="pill bad">${o.c.icon} ${o.c.name} : ${Math.round(o.v)} / ${Math.round(o.l)} €</span>`).join('')}</div>
   </div>
   ${closed?'':`<div class="card">
-    <div class="form2"><input id="dAmt" inputmode="decimal" placeholder="€" autocomplete="off" onkeydown="if(event.key==='Enter')addDep('${k}')">
+    <div class="form2"><input id="dAmt" inputmode="decimal" placeholder="€" autocomplete="off" oninput="updWarn()" onkeydown="if(event.key==='Enter')addDep('${k}')">
     <input id="dLbl" placeholder="Quoi ? (ex : courses)" autocomplete="off" oninput="onLbl(this.value)" onkeydown="if(event.key==='Enter')addDep('${k}')"></div>
     <div class="chips" id="chips">${chipsHtml(draft.cat,'pickCat')}</div>
+    <div id="lwarn"></div>
     <button class="pri" style="width:100%" onclick="addDep('${k}')">Ajouter la dépense</button></div>`}
   <h2>${deps.length} dépense${deps.length>1?'s':''}${closed?'':' · touche pour modifier'}</h2>
   <div class="card list">${deps.length?deps.map(d=>{ const c=catOf(d.cat); return `<div class="it" ${closed?'':`onclick="editDep('${d.id}')"`}><div class="lft"><span class="ico">${c.icon}</span><div>${esc(d.label)||c.name}<div class="mut">${c.name} · ${new Date(d.date).toLocaleDateString('fr-FR')}</div></div></div><b>${eur(d.amount)}</b></div>`; }).join(''):'<div class="mut">Aucune dépense ce mois-ci.</div>'}</div>
@@ -268,14 +273,30 @@ function viewMois(){
 
 /* ---------- saisie des dépenses avec catégories ---------- */
 function chipsHtml(sel, fn){ return CATS.map(c=>`<button type="button" class="chip ${c.parent?'sub':''} ${sel===c.id?'on':''}" onclick="${fn}('${c.id}')">${c.icon} ${c.name}</button>`).join(''); }
-function refreshChips(){ const el=document.getElementById('chips'); if(el) el.innerHTML=chipsHtml(draft.cat,'pickCat'); }
+function refreshChips(){ const el=document.getElementById('chips'); if(el) el.innerHTML=chipsHtml(draft.cat,'pickCat'); updWarn(); }
+// Limite mensuelle de la catégorie (ou de sa catégorie parente)
+function limitInfo(cat, k, extra){
+  if(!cat) return null; const top = topOf(cat), lim = S.settings.limits[top]; if(!lim) return null;
+  const cur = topTotals(k)[top]||0; return {c:catOf(top), lim, cur, after:r2(cur+extra), left:r2(lim-cur-extra)};
+}
+function updWarn(){
+  const box = document.getElementById('lwarn'); if(!box) return;
+  const a = document.getElementById('dAmt'), amt = Math.max(0, num(a && a.value)||0);
+  const i = limitInfo(draft.cat, curMonth, amt); if(!i){ box.innerHTML=''; return; }
+  const name = `${i.c.icon} ${i.c.name}`;
+  if(i.after > i.lim) box.innerHTML = `<div class="alert red">⚠️ Attention, tu dépasses ta limite mensuelle ${name} : ${eur(i.after)} / ${eur(i.lim)}</div>`;
+  else if(i.left <= (S.settings.alertGap||0)) box.innerHTML = `<div class="alert">⚠️ Attention, tu es presque à ta limite ${name} : il ne restera que ${eur(i.left)} ce mois-ci.</div>`;
+  else box.innerHTML = `<div class="alert ok">${name} : il te restera ${eur(i.left)} sur ${eur(i.lim)} ce mois-ci.</div>`;
+}
 function pickCat(id){ if(draft.manual && draft.cat===id){ draft={cat:null,manual:false}; } else { draft={cat:id,manual:true}; } refreshChips(); }
 function onLbl(v){ if(draft.manual) return; draft.cat = guess(v); refreshChips(); }
 function addDep(k){
   const a = document.getElementById('dAmt'), l = document.getElementById('dLbl');
   const amount = num(a.value); if(!(amount>0)){ a.focus(); return; }
-  const label = l.value.trim();
-  S.depenses.unshift({id:uid(), month:k, date:today(), amount:r2(amount), label, cat: draft.cat || guess(label) || 'autre'});
+  const label = l.value.trim(), cat = draft.cat || guess(label) || 'autre';
+  const i = limitInfo(cat, k, amount);
+  if(i && i.after > i.lim && !confirm(`⚠️ Attention, tu dépasses ta limite mensuelle ${i.c.name} (${eur(i.after)} / ${eur(i.lim)}).\n\nAjouter quand même ?`)) return;
+  S.depenses.unshift({id:uid(), month:k, date:today(), amount:r2(amount), label, cat});
   draft = {cat:null, manual:false};
   save(); render(); setTimeout(()=>{ const x=document.getElementById('dAmt'); x && x.focus(); },0);
 }
@@ -517,7 +538,8 @@ function viewReglages(){
   <div class="card"><div class="pct"><span>Dépenses autorisées / mois</span><input inputmode="decimal" value="${st.budget}" oninput="setNum('budget',this.value)"></div>
   <div class="mut">Minimum à gagner par mois pour ne pas être en perte : <b id="fmin">${eur(fixedTotal()+st.budget)}</b></div></div>
   <h2>Limites par catégorie</h2>
-  <div class="card"><div class="mut" style="margin-bottom:10px">Facultatif. Si tu dépasses, ça passe en rouge dans Mois et Stats.</div>
+  <div class="card"><div class="mut" style="margin-bottom:10px">Facultatif. Si tu dépasses, ça passe en rouge dans Mois et Stats, et tu es prévenu avant d'ajouter la dépense.</div>
+  <div class="pct"><span>⚠️ Prévenir quand il reste moins de (€)</span><input inputmode="decimal" value="${st.alertGap}" oninput="setNum('alertGap',this.value)"></div>
   ${TOPCATS.map(c=>`<div class="pct"><span>${c.icon} ${c.name}</span><input inputmode="decimal" placeholder="—" value="${st.limits[c.id]??''}" oninput="setLimit('${c.id}',this.value)"></div>`).join('')}</div>
   <h2>Répartition du surplus</h2>
   <div class="card"><div class="pct"><span>Objectif épargne sécurité</span><input inputmode="decimal" value="${st.secCap}" oninput="setNum('secCap',this.value)"></div></div>
@@ -532,7 +554,7 @@ function viewReglages(){
     <button onclick="document.getElementById('imp').click()">Importer une sauvegarde</button>
     <input id="imp" type="file" accept=".json,application/json" style="display:none" onchange="importData(this.files[0])">
     <button class="dan" onclick="if(confirm('Tout effacer ? Irréversible.')&&confirm('Vraiment tout effacer ?')){S=structuredClone(DEFAULT);save();render()}">Tout effacer</button></div>
-  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v4</div>`;
+  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v5</div>`;
 }
 // Les réglages se mettent à jour pendant la frappe, sans redessiner la page (pour ne pas perdre le champ en cours)
 function refreshTotals(){ const a=document.getElementById('ftot'), b=document.getElementById('fmin'); if(a) a.textContent=eur(fixedTotal()); if(b) b.textContent=eur(fixedTotal()+S.settings.budget); }
