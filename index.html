@@ -216,10 +216,10 @@ function split(amount){
   let pea, av;
   if(inv <= st.investThreshold){ pea = inv; av = 0; }
   else { pea = inv*st.peaPct/100; av = inv - pea; }
-  const out = {securite:r2(parts.securite), vacances:r2(parts.vacances), projet:r2(parts.projet), pea:r2(pea), av:r2(av)};
-  // corrige les centimes d'arrondi
-  const diff = r2(amount - Object.values(out).reduce((a,b)=>a+b,0));
-  if(diff){ const k = Object.keys(out).sort((a,b)=>out[b]-out[a])[0]; out[k] = r2(out[k]+diff); }
+  // Tout est arrondi à l'euro inférieur, sauf la sécurité qui récupère tous les centimes restants
+  const fl = v => Math.floor(r2(v));
+  const out = {vacances:fl(parts.vacances), projet:fl(parts.projet), pea:fl(pea), av:fl(av)};
+  out.securite = r2(amount - out.vacances - out.projet - out.pea - out.av);
   return {parts:out, phase: inPhase2?2:1, overflow:r2(overflow)};
 }
 function applySplit(amount, label, source){
@@ -599,7 +599,7 @@ function viewReglages(){
     <button onclick="document.getElementById('imp').click()">Importer une sauvegarde</button>
     <input id="imp" type="file" accept=".json,application/json" style="display:none" onchange="importData(this.files[0])">
     <button class="dan" onclick="if(confirm('Tout effacer ? Irréversible.')&&confirm('Vraiment tout effacer ?')){S=structuredClone(DEFAULT);save();render()}">Tout effacer</button></div>
-  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v7</div>`;
+  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v8</div>`;
 }
 // Les réglages se mettent à jour pendant la frappe, sans redessiner la page (pour ne pas perdre le champ en cours)
 
