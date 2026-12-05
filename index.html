@@ -77,6 +77,9 @@ textarea.note{background:transparent;color:var(--txt);border:0;width:100%;font:i
 .alert{border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:10px;background:#422006;color:#fde68a}
 .alert.red{background:#7f1d1d;color:#fecaca;font-weight:600}
 .alert.ok{background:var(--card2);color:var(--mut)}
+.chip.pot{border-color:#1d4ed8}
+.chip.pot.on{background:var(--blue);color:#082f49;border-color:var(--blue)}
+.alert.info{background:#0c2a4a;color:#bfdbfe}
 .scroll{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:8px}.scroll .chip{white-space:nowrap}
 </style>
 </head>
@@ -280,17 +283,22 @@ function viewMois(){
   ${closed?'':`<div class="card">
     <div class="form2"><input id="dAmt" inputmode="decimal" placeholder="€" autocomplete="off" oninput="updWarn()" onkeydown="if(event.key==='Enter')addDep('${k}')">
     <input id="dLbl" placeholder="Quoi ? (ex : courses)" autocomplete="off" oninput="onLbl(this.value)" onkeydown="if(event.key==='Enter')addDep('${k}')"></div>
-    <div class="chips" id="chips">${chipsHtml(draft.cat,'pickCat')}</div>
+    <div class="chips" id="chips">${chipsHtml(draft.cat,'pickCat',true)}</div>
     <div id="lwarn"></div>
     <button class="pri" style="width:100%" onclick="addDep('${k}')">Ajouter la dépense</button></div>`}
+  ${(()=>{ const sp = S.movements.filter(m=>m.source==='spend' && m.month===k); if(!sp.length) return '';
+    return `<h2>Payé avec l'épargne · ${eur(-sp.reduce((a,m)=>a+m.amount,0))}</h2><div class="card list">${sp.map(m=>{ const ic=(SPEND_POTS.find(x=>x[0]===m.pot)||[,'🏦'])[1];
+      return `<div class="it" onclick="delSpend('${m.id}')"><div class="lft"><span class="ico">${ic}</span><div>${esc(m.label)}<div class="mut">Épargne ${POTS[m.pot]} · ${new Date(m.date).toLocaleDateString('fr-FR')}</div></div></div><b>${eur(-m.amount)}</b></div>`; }).join('')}</div>`; })()}
   <h2>${deps.length} dépense${deps.length>1?'s':''}${closed?'':' · touche pour modifier'}</h2>
   <div class="card list">${deps.length?deps.map(d=>{ const c=catOf(d.cat); return `<div class="it" ${closed?'':`onclick="editDep('${d.id}')"`}><div class="lft"><span class="ico">${c.icon}</span><div>${esc(d.label)||c.name}<div class="mut">${c.name} · ${new Date(d.date).toLocaleDateString('fr-FR')}</div></div></div><b>${eur(d.amount)}</b></div>`; }).join(''):'<div class="mut">Aucune dépense ce mois-ci.</div>'}</div>
   ${closed?`<button onclick="reopen('${k}')">Rouvrir le mois</button>`:`<button class="pri" style="width:100%" onclick="closeMonth('${k}')">Clôturer le mois et épargner le reste</button>`}`;
 }
 
 /* ---------- saisie des dépenses avec catégories ---------- */
-function chipsHtml(sel, fn){ return cats().map(c=>`<button type="button" class="chip ${isTop(c)?'':'sub'} ${sel===c.id?'on':''}" onclick="${fn}('${c.id}')">${c.icon} ${c.name}</button>`).join(''); }
-function refreshChips(){ const el=document.getElementById('chips'); if(el) el.innerHTML=chipsHtml(draft.cat,'pickCat'); updWarn(); }
+const SPEND_POTS = [['securite','🛡️'],['vacances','🏖️'],['projet','🎯']];
+function potChips(sel, fn){ return SPEND_POTS.map(([p,i])=>`<button type="button" class="chip pot ${sel==='pot:'+p?'on':''}" onclick="${fn}('pot:${p}')">${i} ${POTS[p]}</button>`).join(''); }
+function chipsHtml(sel, fn, withPots){ return (withPots?`<div style="width:100%;font-size:12px;color:var(--mut)">Catégories (budget du mois)</div>`:'') + cats().map(c=>`<button type="button" class="chip ${isTop(c)?'':'sub'} ${sel===c.id?'on':''}" onclick="${fn}('${c.id}')">${c.icon} ${c.name}</button>`).join('') + (withPots?`<div style="width:100%;font-size:12px;color:var(--mut);margin-top:6px">Payer avec une épargne (hors budget)</div>${potChips(sel,fn)}`:''); }
+function refreshChips(){ const el=document.getElementById('chips'); if(el) el.innerHTML=chipsHtml(draft.cat,'pickCat',true); updWarn(); }
 // Limite mensuelle de la catégorie (ou de sa catégorie parente)
 function limitInfo(cat, k, extra){
   if(!cat) return null; const top = topOf(cat), lim = S.settings.limits[top]; if(!lim) return null;
@@ -299,6 +307,11 @@ function limitInfo(cat, k, extra){
 function updWarn(){
   const box = document.getElementById('lwarn'); if(!box) return;
   const a = document.getElementById('dAmt'), amt = Math.max(0, num(a && a.value)||0);
+  if(draft.cat && draft.cat.startsWith('pot:')){
+    const p = draft.cat.slice(4), b = bal(p), after = r2(b-amt);
+    box.innerHTML = `<div class="alert ${after<0?'red':'info'}">${after<0?`⚠️ Il n'y a que ${eur(b)} dans ton épargne ${POTS[p]}.`:`Sera retiré de ton épargne <b>${POTS[p]}</b> : ${eur(b)} → ${eur(after)}.`}<br>Ne compte pas dans ton budget du mois.</div>`;
+    return;
+  }
   const i = limitInfo(draft.cat, curMonth, amt); if(!i){ box.innerHTML=''; return; }
   const name = `${i.c.icon} ${i.c.name}`;
   if(i.after > i.lim) box.innerHTML = `<div class="alert red">⚠️ Attention, tu dépasses ta limite mensuelle ${name} : ${eur(i.after)} / ${eur(i.lim)}</div>`;
@@ -311,12 +324,20 @@ function addDep(k){
   const a = document.getElementById('dAmt'), l = document.getElementById('dLbl');
   const amount = num(a.value); if(!(amount>0)){ a.focus(); return; }
   const label = l.value.trim(), cat = draft.cat || guess(label) || 'autre';
+  if(cat.startsWith('pot:')){
+    const p = cat.slice(4);
+    if(bal(p) < amount && !confirm(`Il n'y a que ${eur(bal(p))} dans ton épargne ${POTS[p]}. Ajouter quand même ?`)) return;
+    S.movements.push({id:uid(), date:today(), month:k, pot:p, amount:-r2(amount), label: label || 'Dépense', source:'spend'});
+    draft = {cat:null, manual:false};
+    save(); render(); setTimeout(()=>{ const x=document.getElementById('dAmt'); x && x.focus(); },0); return;
+  }
   const i = limitInfo(cat, k, amount);
   if(i && i.after > i.lim && !confirm(`⚠️ Attention, tu dépasses ta limite mensuelle ${i.c.name} (${eur(i.after)} / ${eur(i.lim)}).\n\nAjouter quand même ?`)) return;
   S.depenses.unshift({id:uid(), month:k, date:today(), amount:r2(amount), label, cat});
   draft = {cat:null, manual:false};
   save(); render(); setTimeout(()=>{ const x=document.getElementById('dAmt'); x && x.focus(); },0);
 }
+function delSpend(id){ const m=S.movements.find(x=>x.id===id); if(!m || !confirm(`Supprimer « ${m.label} » (${eur(-m.amount)}) ? L'argent revient dans ton épargne ${POTS[m.pot]}.`)) return; S.movements=S.movements.filter(x=>x.id!==id); save(); render(); }
 function editDep(id){
   const d = S.depenses.find(x=>x.id===id); if(!d) return; editCat = catOf(d.cat).id;
   document.getElementById('modal').innerHTML = `<div class="modal" onclick="if(event.target===this)closeModal()"><div class="card stack">
@@ -523,7 +544,7 @@ function viewEpargne(){
     <div class="row" style="margin-top:8px"><input id="peav" inputmode="decimal" placeholder="€" value="${S.peaValue??''}"><button class="sm" onclick="S.peaValue=num(peav.value)||null;save();render()">OK</button></div>
     ${S.peaValue?`<div style="margin-top:8px">Plus/moins-value : <b class="${S.peaValue-bal('pea')>=0?'pos':'neg'}">${eur(S.peaValue-bal('pea'))}</b></div>`:''}</div>
   <h2>Historique</h2>
-  <div class="card list">${hist.length?hist.map(m=>`<div class="it"><div>${esc(m.label)}<div class="mut">${POTS[m.pot]} · ${new Date(m.date).toLocaleDateString('fr-FR')}</div></div><div class="row"><b class="${m.amount<0?'neg':'pos'}">${m.amount>0?'+':''}${eur(m.amount)}</b>${m.source==='manual'?`<button class="x" onclick="delMov('${m.id}')">✕</button>`:''}</div></div>`).join(''):'<div class="mut">Rien pour l\'instant. Ajoute tes soldes de départ avec « + Ajouter ».</div>'}</div>`;
+  <div class="card list">${hist.length?hist.map(m=>`<div class="it"><div>${esc(m.label)}<div class="mut">${POTS[m.pot]} · ${new Date(m.date).toLocaleDateString('fr-FR')}</div></div><div class="row"><b class="${m.amount<0?'neg':'pos'}">${m.amount>0?'+':''}${eur(m.amount)}</b>${m.source==='manual'||m.source==='spend'?`<button class="x" onclick="delMov('${m.id}')">✕</button>`:''}</div></div>`).join(''):'<div class="mut">Rien pour l\'instant. Ajoute tes soldes de départ avec « + Ajouter ».</div>'}</div>`;
 }
 function delMov(id){ if(!confirm('Supprimer ce mouvement ?')) return; S.movements=S.movements.filter(m=>m.id!==id); save(); render(); }
 function potModal(p, sign){
@@ -578,7 +599,7 @@ function viewReglages(){
     <button onclick="document.getElementById('imp').click()">Importer une sauvegarde</button>
     <input id="imp" type="file" accept=".json,application/json" style="display:none" onchange="importData(this.files[0])">
     <button class="dan" onclick="if(confirm('Tout effacer ? Irréversible.')&&confirm('Vraiment tout effacer ?')){S=structuredClone(DEFAULT);save();render()}">Tout effacer</button></div>
-  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v6</div>`;
+  <div class="mut" style="text-align:center;margin-top:16px">Mon Budget · v7</div>`;
 }
 // Les réglages se mettent à jour pendant la frappe, sans redessiner la page (pour ne pas perdre le champ en cours)
 
